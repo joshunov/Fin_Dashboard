@@ -242,17 +242,19 @@ def stock_analysis_tab():
     
     st.markdown("---")
     
-    # Sidebar
-    with st.sidebar:
-        st.header("⚙️ Settings")
-        
-        # Stock symbol input
+    # Main content area for inputs
+    st.subheader("⚙️ Stock Selection")
+    
+    col1, col2, col3 = st.columns([2, 2, 1])
+    
+    with col1:
         symbol = st.text_input(
             "Stock Ticker Symbol",
             value="AAPL",
             help="Enter a valid stock ticker symbol (e.g., AAPL, MSFT, GOOGL)"
         ).upper()
-        
+    
+    with col2:
         # Time period selection
         period_options = {
             "1 Month": "1mo",
@@ -270,28 +272,19 @@ def stock_analysis_tab():
             index=3  # Default to 1 Year
         )
         period = period_options[period_label]
-        
+    
+    with col3:
         # Benchmark selection for alpha/beta
-        st.markdown("---")
-        st.markdown("### Benchmark")
         benchmark = st.text_input(
-            "Benchmark Symbol (for Alpha/Beta)",
+            "Benchmark",
             value="SPY",
-            help="Enter benchmark ticker (e.g., SPY for S&P 500)"
+            help="Benchmark ticker (e.g., SPY for S&P 500)"
         ).upper()
-        
-        # Fetch data button
-        fetch_button = st.button("🔄 Fetch Data", use_container_width=True)
-        
-        st.markdown("---")
-        st.markdown("### About")
-        st.markdown("""
-        This dashboard provides comprehensive stock analysis including:
-        - Real-time price data
-        - Technical indicators
-        - Performance metrics
-        - Interactive charts
-        """)
+    
+    # Fetch data button
+    fetch_button = st.button("🔄 Fetch Data", use_container_width=True, type="primary")
+    
+    st.markdown("---")
     
     # Main content
     if fetch_button or 'current_symbol' not in st.session_state:
@@ -453,10 +446,12 @@ def portfolio_forecast_tab():
     
     st.markdown("---")
     
-    # Sidebar for portfolio input
-    with st.sidebar:
-        st.header("⚙️ Portfolio Settings")
-        
+    # Main content area for inputs
+    st.subheader("⚙️ Portfolio Setup")
+    
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
         # Number of stocks
         num_stocks = st.number_input(
             "Number of Stocks",
@@ -466,40 +461,9 @@ def portfolio_forecast_tab():
             step=1,
             key="forecast_num_stocks"
         )
-        
-        # Input tickers and amounts
-        st.markdown("### Enter Your Holdings")
-        holdings = {}
-        tickers = []
-        
-        for i in range(num_stocks):
-            col1, col2 = st.columns([1, 1])
-            
-            with col1:
-                ticker = st.text_input(
-                    f"Stock {i+1}",
-                    value=["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "NVDA", "JPM", "META", "NFLX", "DIS"][i] if i < 10 else "",
-                    key=f"forecast_ticker_{i}"
-                ).upper()
-            
-            with col2:
-                amount = st.number_input(
-                    f"Amount ($)",
-                    min_value=0.0,
-                    value=10000.0,
-                    step=100.0,
-                    key=f"forecast_amount_{i}"
-                )
-            
-            if ticker and amount > 0:
-                holdings[ticker] = amount
-                tickers.append(ticker)
-        
-        st.markdown("---")
-        
+    
+    with col2:
         # Historical period for calculating growth rates
-        st.markdown("### Forecast Parameters")
-        
         lookback_options = {
             "1 Month": "1mo",
             "3 Months": "3mo",
@@ -516,7 +480,49 @@ def portfolio_forecast_tab():
             key="forecast_lookback"
         )
         lookback_period = lookback_options[lookback_label]
+    
+    # Input tickers and amounts
+    st.markdown("### Enter Your Holdings")
+    holdings = {}
+    tickers = []
+    
+    # Create columns for stock inputs
+    cols_per_row = 2
+    for i in range(num_stocks):
+        if i % cols_per_row == 0:
+            cols = st.columns(cols_per_row)
         
+        with cols[i % cols_per_row]:
+            with st.container():
+                st.markdown(f"**Stock {i+1}**")
+                ticker = st.text_input(
+                    "Ticker",
+                    value=["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "NVDA", "JPM", "META", "NFLX", "DIS"][i] if i < 10 else "",
+                    key=f"forecast_ticker_{i}",
+                    label_visibility="collapsed"
+                ).upper()
+                
+                amount = st.number_input(
+                    "Amount ($)",
+                    min_value=0.0,
+                    value=10000.0,
+                    step=100.0,
+                    key=f"forecast_amount_{i}",
+                    label_visibility="collapsed"
+                )
+                
+                if ticker and amount > 0:
+                    holdings[ticker] = amount
+                    tickers.append(ticker)
+    
+    st.markdown("---")
+    
+    # Forecast parameters
+    st.subheader("🔮 Forecast Parameters")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
         # Forecast period
         forecast_years = st.slider(
             "Forecast Period (Years)",
@@ -526,7 +532,8 @@ def portfolio_forecast_tab():
             step=1,
             key="forecast_years"
         )
-        
+    
+    with col2:
         # Number of simulations
         num_simulations = st.select_slider(
             "Simulation Quality",
@@ -535,18 +542,14 @@ def portfolio_forecast_tab():
             key="forecast_sims",
             help="Higher = more accurate but slower"
         )
-        
+    
+    with col3:
+        st.write("")  # Spacing
+        st.write("")  # Spacing
         # Generate forecast button
-        forecast_button = st.button("🔮 Generate Forecast", use_container_width=True)
-        
-        st.markdown("---")
-        st.markdown("### About")
-        st.markdown("""
-        This tool uses Monte Carlo simulation to project portfolio value based on:
-        - Historical returns and volatility
-        - Geometric Brownian Motion
-        - 90% confidence intervals (5th-95th percentile)
-        """)
+        forecast_button = st.button("🔮 Generate Forecast", use_container_width=True, type="primary")
+    
+    st.markdown("---")
     
     # Main content
     if forecast_button:
@@ -749,10 +752,12 @@ def portfolio_optimization_tab():
     
     st.markdown("---")
     
-    # Sidebar for portfolio input
-    with st.sidebar:
-        st.header("⚙️ Portfolio Settings")
-        
+    # Main content area for inputs
+    st.subheader("⚙️ Portfolio Setup")
+    
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
         # Number of stocks
         num_stocks = st.number_input(
             "Number of Stocks",
@@ -761,19 +766,8 @@ def portfolio_optimization_tab():
             value=4,
             step=1
         )
-        
-        # Input tickers
-        st.markdown("### Enter Stock Tickers")
-        tickers = []
-        for i in range(num_stocks):
-            ticker = st.text_input(
-                f"Stock {i+1}",
-                value=["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "NVDA", "JPM", "META", "NFLX", "DIS"][i] if i < 10 else "",
-                key=f"ticker_{i}"
-            ).upper()
-            if ticker:
-                tickers.append(ticker)
-        
+    
+    with col2:
         # Time period
         period_options = {
             "6 Months": "6mo",
@@ -789,7 +783,35 @@ def portfolio_optimization_tab():
             index=1  # Default to 1 Year
         )
         period = period_options[period_label]
+    
+    # Input tickers
+    st.markdown("### Enter Stock Tickers")
+    tickers = []
+    
+    # Create columns for ticker inputs
+    cols_per_row = 5
+    for i in range(num_stocks):
+        if i % cols_per_row == 0:
+            cols = st.columns(cols_per_row)
         
+        with cols[i % cols_per_row]:
+            ticker = st.text_input(
+                f"Stock {i+1}",
+                value=["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "NVDA", "JPM", "META", "NFLX", "DIS"][i] if i < 10 else "",
+                key=f"opt_ticker_{i}",
+                label_visibility="visible"
+            ).upper()
+            if ticker:
+                tickers.append(ticker)
+    
+    st.markdown("---")
+    
+    # Optimization parameters
+    st.subheader("🎯 Optimization Parameters")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
         # Risk-free rate
         risk_free_rate = st.number_input(
             "Risk-Free Rate (%)",
@@ -798,7 +820,8 @@ def portfolio_optimization_tab():
             value=2.0,
             step=0.1
         ) / 100
-        
+    
+    with col2:
         # Number of random portfolios
         num_random = st.slider(
             "Random Portfolios",
@@ -807,18 +830,14 @@ def portfolio_optimization_tab():
             value=5000,
             step=1000
         )
-        
+    
+    with col3:
+        st.write("")  # Spacing
+        st.write("")  # Spacing
         # Optimize button
-        optimize_button = st.button("🎯 Optimize Portfolio", use_container_width=True)
-        
-        st.markdown("---")
-        st.markdown("### About")
-        st.markdown("""
-        This tool performs mean-variance portfolio optimization to find:
-        - Maximum Sharpe Ratio portfolio
-        - Minimum Volatility portfolio
-        - Efficient Frontier
-        """)
+        optimize_button = st.button("🎯 Optimize Portfolio", use_container_width=True, type="primary")
+    
+    st.markdown("---")
     
     # Main content
     if optimize_button:
