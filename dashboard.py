@@ -1,0 +1,687 @@
+"""
+Stock Dashboard Application
+Interactive dashboard for stock analysis with visualizations
+"""
+
+import streamlit as st
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import pandas as pd
+from datetime import datetime
+import numpy as np
+
+from stock_api import StockDataAPI, get_stock_data
+from analysis_metrics import StockAnalyzer, add_all_indicators
+from portfolio_optimizer import PortfolioOptimizer, create_efficient_frontier_plot, create_weights_chart
+
+
+# Page configuration
+st.set_page_config(
+    page_title="Stock Analysis Dashboard",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Custom CSS
+st.markdown("""
+    <style>
+    .main {
+        padding: 0rem 1rem;
+    }
+    .metric-card {
+        background-color: #f0f2f6;
+        padding: 1rem;
+        border-radius: 0.5rem;
+        margin: 0.5rem 0;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+
+def create_price_chart(df: pd.DataFrame, symbol: str) -> go.Figure:
+    """Create interactive price chart with volume"""
+    
+    fig = make_subplots(
+        rows=2, cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.03,
+        subplot_titles=(f'{symbol} Price History', 'Volume'),
+        row_heights=[0.7, 0.3]
+    )
+    
+    # Candlestick chart
+    fig.add_trace(
+        go.Candlestick(
+            x=df.index,
+            open=df['Open'],
+            high=df['High'],
+            low=df['Low'],
+            close=df['Close'],
+            name='Price'
+        ),
+        row=1, col=1
+    )
+    
+    # Add moving averages if available
+    if 'SMA_20' in df.columns:
+        fig.add_trace(
+            go.Scatter(
+                x=df.index,
+                y=df['SMA_20'],
+                name='SMA 20',
+                line=dict(color='orange', width=1)
+            ),
+            row=1, col=1
+        )
+    
+    if 'SMA_50' in df.columns:
+        fig.add_trace(
+            go.Scatter(
+                x=df.index,
+                y=df['SMA_50'],
+                name='SMA 50',
+                line=dict(color='blue', width=1)
+            ),
+            row=1, col=1
+        )
+    
+    # Volume bars
+    colors = ['red' if df['Close'].iloc[i] < df['Open'].iloc[i] else 'green' 
+              for i in range(len(df))]
+    
+    fig.add_trace(
+        go.Bar(
+            x=df.index,
+            y=df['Volume'],
+            name='Volume',
+            marker_color=colors,
+            showlegend=False
+        ),
+        row=2, col=1
+    )
+    
+    fig.update_layout(
+        height=700,
+        xaxis_rangeslider_visible=False,
+        hovermode='x unified',
+        template='plotly_white'
+    )
+    
+    fig.update_xaxes(title_text="Date", row=2, col=1)
+    fig.update_yaxes(title_text="Price ($)", row=1, col=1)
+    fig.update_yaxes(title_text="Volume", row=2, col=1)
+    
+    return fig
+
+
+def create_rsi_chart(df: pd.DataFrame) -> go.Figure:
+    """Create RSI chart"""
+    
+    fig = go.Figure()
+    
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df['RSI'],
+            name='RSI',
+            line=dict(color='purple', width=2)
+        )
+    )
+    
+    # Add overbought/oversold lines
+    fig.add_hline(y=70, line_dash="dash", line_color="red", annotation_text="Overbought")
+    fig.add_hline(y=30, line_dash="dash", line_color="green", annotation_text="Oversold")
+    
+    fig.update_layout(
+        title='Relative Strength Index (RSI)',
+        height=300,
+        xaxis_title='Date',
+        yaxis_title='RSI',
+        template='plotly_white',
+        hovermode='x unified'
+    )
+    
+    return fig
+
+
+def create_macd_chart(df: pd.DataFrame) -> go.Figure:
+    """Create MACD chart"""
+    
+    fig = go.Figure()
+    
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df['MACD'],
+            name='MACD',
+            line=dict(color='blue', width=2)
+        )
+    )
+    
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df['MACD_Signal'],
+            name='Signal',
+            line=dict(color='red', width=2)
+        )
+    )
+    
+    # Histogram
+    colors = ['green' if val >= 0 else 'red' for val in df['MACD_Histogram']]
+    fig.add_trace(
+        go.Bar(
+            x=df.index,
+            y=df['MACD_Histogram'],
+            name='Histogram',
+            marker_color=colors
+        )
+    )
+    
+    fig.update_layout(
+        title='MACD (Moving Average Convergence Divergence)',
+        height=300,
+        xaxis_title='Date',
+        yaxis_title='MACD',
+        template='plotly_white',
+        hovermode='x unified'
+    )
+    
+    return fig
+
+
+def create_returns_chart(df: pd.DataFrame) -> go.Figure:
+    """Create cumulative returns chart"""
+    
+    fig = go.Figure()
+    
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df['Cumulative_Returns'] * 100,
+            name='Cumulative Returns',
+            fill='tozeroy',
+            line=dict(color='green', width=2)
+        )
+    )
+    
+    fig.update_layout(
+        title='Cumulative Returns (%)',
+        height=300,
+        xaxis_title='Date',
+        yaxis_title='Returns (%)',
+        template='plotly_white',
+        hovermode='x unified'
+    )
+    
+    return fig
+
+
+def main():
+    """Main dashboard application"""
+    
+    st.title("📈 Stock Analysis Dashboard")
+    
+    # Create tabs
+    tab1, tab2 = st.tabs(["📊 Stock Analysis", "💼 Portfolio Optimization"])
+    
+    with tab1:
+        stock_analysis_tab()
+    
+    with tab2:
+        portfolio_optimization_tab()
+
+
+def stock_analysis_tab():
+    """Stock analysis tab content"""
+    
+    st.markdown("---")
+    
+    # Sidebar
+    with st.sidebar:
+        st.header("⚙️ Settings")
+        
+        # Stock symbol input
+        symbol = st.text_input(
+            "Stock Ticker Symbol",
+            value="AAPL",
+            help="Enter a valid stock ticker symbol (e.g., AAPL, MSFT, GOOGL)"
+        ).upper()
+        
+        # Time period selection
+        period_options = {
+            "1 Month": "1mo",
+            "3 Months": "3mo",
+            "6 Months": "6mo",
+            "1 Year": "1y",
+            "2 Years": "2y",
+            "5 Years": "5y",
+            "Max": "max"
+        }
+        
+        period_label = st.selectbox(
+            "Time Period",
+            options=list(period_options.keys()),
+            index=3  # Default to 1 Year
+        )
+        period = period_options[period_label]
+        
+        # Benchmark selection for alpha/beta
+        st.markdown("---")
+        st.markdown("### Benchmark")
+        benchmark = st.text_input(
+            "Benchmark Symbol (for Alpha/Beta)",
+            value="SPY",
+            help="Enter benchmark ticker (e.g., SPY for S&P 500)"
+        ).upper()
+        
+        # Fetch data button
+        fetch_button = st.button("🔄 Fetch Data", use_container_width=True)
+        
+        st.markdown("---")
+        st.markdown("### About")
+        st.markdown("""
+        This dashboard provides comprehensive stock analysis including:
+        - Real-time price data
+        - Technical indicators
+        - Performance metrics
+        - Interactive charts
+        """)
+    
+    # Main content
+    if fetch_button or 'current_symbol' not in st.session_state:
+        st.session_state.current_symbol = symbol
+        st.session_state.current_period = period
+        st.session_state.current_benchmark = benchmark
+        
+        with st.spinner(f"Fetching data for {symbol}..."):
+            # Get current quote
+            api = StockDataAPI()
+            quote = api.get_stock_quote(symbol)
+            
+            # Get historical data
+            hist_data = api.get_historical_data(symbol, period)
+            
+            # Get benchmark data
+            benchmark_data = api.get_historical_data(benchmark, period)
+            
+            if quote is None or hist_data is None:
+                st.error(f"❌ Could not fetch data for {symbol}. Please check the ticker symbol and try again.")
+                return
+            
+            st.session_state.quote = quote
+            st.session_state.hist_data = hist_data
+            st.session_state.benchmark_data = benchmark_data
+    
+    # Display data if available
+    if 'quote' in st.session_state and 'hist_data' in st.session_state:
+        quote = st.session_state.quote
+        hist_data = st.session_state.hist_data
+        symbol = st.session_state.current_symbol
+        
+        # Header with current price
+        col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
+        
+        # Helper function to format values safely
+        def safe_format(value, default=0.0):
+            return f"${value:.2f}" if value is not None else f"${default:.2f}"
+        
+        with col1:
+            current = quote.get('current_price')
+            change = quote.get('change', 0)
+            change_pct = quote.get('change_percent', 0)
+            
+            st.metric(
+                label=f"{symbol}",
+                value=safe_format(current),
+                delta=f"{change:.2f} ({change_pct:.2f}%)" if change is not None else "N/A"
+            )
+        
+        with col2:
+            st.metric(label="Open", value=safe_format(quote.get('open')))
+        
+        with col3:
+            st.metric(label="High", value=safe_format(quote.get('day_high')))
+        
+        with col4:
+            st.metric(label="Low", value=safe_format(quote.get('day_low')))
+        
+        st.markdown("---")
+        
+        # Add indicators to historical data
+        df_with_indicators = add_all_indicators(hist_data)
+        
+        # Create analyzer for statistics
+        analyzer = StockAnalyzer(hist_data)
+        
+        # Calculate alpha/beta if benchmark data available
+        market_returns = None
+        if 'benchmark_data' in st.session_state and st.session_state.benchmark_data is not None:
+            market_returns = st.session_state.benchmark_data['Close'].pct_change()
+        
+        stats = analyzer.get_summary_statistics(market_returns)
+        
+        # Statistics section
+        st.subheader("📊 Performance Metrics")
+        
+        col1, col2, col3, col4, col5, col6 = st.columns(6)
+        
+        with col1:
+            st.metric("Total Return", f"{stats['total_return_pct']:.2f}%")
+        
+        with col2:
+            st.metric("Volatility", f"{stats['volatility_pct']:.2f}%")
+        
+        with col3:
+            st.metric("Sharpe Ratio", f"{stats['sharpe_ratio']:.2f}")
+        
+        with col4:
+            st.metric("Max Drawdown", f"{stats['max_drawdown_pct']:.2f}%")
+        
+        with col5:
+            if 'current_rsi' in stats:
+                st.metric("RSI", f"{stats['current_rsi']:.2f}")
+        
+        with col6:
+            if 'alpha' in stats:
+                st.metric("Alpha", f"{stats['alpha']:.4f}")
+        
+        # Second row for Beta
+        if 'beta' in stats:
+            col1, col2, col3, col4, col5, col6 = st.columns(6)
+            with col1:
+                st.metric("Beta", f"{stats['beta']:.2f}")
+        
+        st.markdown("---")
+        
+        # Price chart
+        st.subheader("💹 Price & Volume")
+        price_chart = create_price_chart(df_with_indicators, symbol)
+        st.plotly_chart(price_chart, use_container_width=True)
+        
+        # Technical indicators
+        st.subheader("📉 Technical Indicators")
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            rsi_chart = create_rsi_chart(df_with_indicators)
+            st.plotly_chart(rsi_chart, use_container_width=True)
+        
+        with col2:
+            macd_chart = create_macd_chart(df_with_indicators)
+            st.plotly_chart(macd_chart, use_container_width=True)
+        
+        # Returns chart
+        returns_chart = create_returns_chart(df_with_indicators)
+        st.plotly_chart(returns_chart, use_container_width=True)
+        
+        # Data table
+        with st.expander("📋 View Raw Data"):
+            st.dataframe(
+                df_with_indicators.tail(100).sort_index(ascending=False),
+                use_container_width=True
+            )
+        
+        # Additional statistics
+        with st.expander("📈 Detailed Statistics"):
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.write("**Price Statistics**")
+                st.write(f"- Period Start: ${stats['period_start_price']:.2f}")
+                st.write(f"- Period High: ${stats['period_high']:.2f}")
+                st.write(f"- Period Low: ${stats['period_low']:.2f}")
+                st.write(f"- Current Price: ${stats['current_price']:.2f}")
+            
+            with col2:
+                st.write("**Performance Metrics**")
+                st.write(f"- Avg Daily Return: {stats['avg_daily_return_pct']:.3f}%")
+                st.write(f"- Trading Days: {stats['total_trading_days']}")
+                st.write(f"- Avg Volume: {stats['avg_volume']:,}")
+                if 'current_macd' in stats:
+                    st.write(f"- MACD: {stats['current_macd']:.2f}")
+
+
+def portfolio_optimization_tab():
+    """Portfolio optimization tab content"""
+    
+    st.markdown("---")
+    
+    # Sidebar for portfolio input
+    with st.sidebar:
+        st.header("⚙️ Portfolio Settings")
+        
+        # Number of stocks
+        num_stocks = st.number_input(
+            "Number of Stocks",
+            min_value=2,
+            max_value=10,
+            value=4,
+            step=1
+        )
+        
+        # Input tickers
+        st.markdown("### Enter Stock Tickers")
+        tickers = []
+        for i in range(num_stocks):
+            ticker = st.text_input(
+                f"Stock {i+1}",
+                value=["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "NVDA", "JPM", "META", "NFLX", "DIS"][i] if i < 10 else "",
+                key=f"ticker_{i}"
+            ).upper()
+            if ticker:
+                tickers.append(ticker)
+        
+        # Time period
+        period_options = {
+            "6 Months": "6mo",
+            "1 Year": "1y",
+            "2 Years": "2y",
+            "3 Years": "3y",
+            "5 Years": "5y"
+        }
+        
+        period_label = st.selectbox(
+            "Historical Period",
+            options=list(period_options.keys()),
+            index=1  # Default to 1 Year
+        )
+        period = period_options[period_label]
+        
+        # Risk-free rate
+        risk_free_rate = st.number_input(
+            "Risk-Free Rate (%)",
+            min_value=0.0,
+            max_value=10.0,
+            value=2.0,
+            step=0.1
+        ) / 100
+        
+        # Number of random portfolios
+        num_random = st.slider(
+            "Random Portfolios",
+            min_value=1000,
+            max_value=10000,
+            value=5000,
+            step=1000
+        )
+        
+        # Optimize button
+        optimize_button = st.button("🎯 Optimize Portfolio", use_container_width=True)
+        
+        st.markdown("---")
+        st.markdown("### About")
+        st.markdown("""
+        This tool performs mean-variance portfolio optimization to find:
+        - Maximum Sharpe Ratio portfolio
+        - Minimum Volatility portfolio
+        - Efficient Frontier
+        """)
+    
+    # Main content
+    if optimize_button:
+        if len(tickers) < 2:
+            st.error("❌ Please enter at least 2 stock tickers.")
+            return
+        
+        with st.spinner(f"Fetching data for {len(tickers)} stocks..."):
+            api = StockDataAPI()
+            
+            # Fetch historical data for all tickers
+            all_data = {}
+            failed_tickers = []
+            
+            for ticker in tickers:
+                data = api.get_historical_data(ticker, period)
+                if data is not None and len(data) > 0:
+                    all_data[ticker] = data['Close']
+                else:
+                    failed_tickers.append(ticker)
+            
+            if failed_tickers:
+                st.warning(f"⚠️ Could not fetch data for: {', '.join(failed_tickers)}")
+            
+            if len(all_data) < 2:
+                st.error("❌ Need at least 2 valid tickers to optimize.")
+                return
+            
+            # Create DataFrame with all closing prices
+            prices_df = pd.DataFrame(all_data)
+            prices_df = prices_df.dropna()
+            
+            # Calculate returns
+            returns_df = prices_df.pct_change().dropna()
+            
+            st.session_state.portfolio_prices = prices_df
+            st.session_state.portfolio_returns = returns_df
+            st.session_state.portfolio_tickers = list(all_data.keys())
+            st.session_state.risk_free_rate = risk_free_rate
+            st.session_state.num_random = num_random
+    
+    # Display results if optimization has been run
+    if 'portfolio_returns' in st.session_state:
+        returns_df = st.session_state.portfolio_returns
+        tickers = st.session_state.portfolio_tickers
+        risk_free_rate = st.session_state.risk_free_rate
+        num_random = st.session_state.num_random
+        
+        # Create optimizer
+        optimizer = PortfolioOptimizer(returns_df)
+        
+        # Calculate optimal portfolios
+        max_sharpe_portfolio = optimizer.optimize_max_sharpe(risk_free_rate)
+        min_vol_portfolio = optimizer.optimize_min_volatility()
+        
+        # Display summary metrics
+        st.subheader("🎯 Optimal Portfolios")
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.markdown("### 🌟 Maximum Sharpe Ratio Portfolio")
+            st.metric("Expected Return", f"{max_sharpe_portfolio['return']:.2%}")
+            st.metric("Volatility", f"{max_sharpe_portfolio['volatility']:.2%}")
+            st.metric("Sharpe Ratio", f"{max_sharpe_portfolio['sharpe_ratio']:.2f}")
+            
+            # Show weights
+            st.markdown("**Portfolio Weights:**")
+            for ticker, weight in zip(tickers, max_sharpe_portfolio['weights']):
+                if weight > 0.01:  # Only show weights > 1%
+                    st.write(f"- {ticker}: {weight:.1%}")
+        
+        with col2:
+            st.markdown("### 💎 Minimum Volatility Portfolio")
+            st.metric("Expected Return", f"{min_vol_portfolio['return']:.2%}")
+            st.metric("Volatility", f"{min_vol_portfolio['volatility']:.2%}")
+            
+            # Show weights
+            st.markdown("**Portfolio Weights:**")
+            for ticker, weight in zip(tickers, min_vol_portfolio['weights']):
+                if weight > 0.01:  # Only show weights > 1%
+                    st.write(f"- {ticker}: {weight:.1%}")
+        
+        st.markdown("---")
+        
+        # Generate random portfolios for visualization
+        with st.spinner("Generating efficient frontier..."):
+            random_portfolios = optimizer.generate_random_portfolios(
+                num_portfolios=num_random,
+                risk_free_rate=risk_free_rate
+            )
+        
+        # Plot efficient frontier
+        st.subheader("📈 Efficient Frontier")
+        frontier_plot = create_efficient_frontier_plot(
+            optimizer,
+            tickers,
+            random_portfolios
+        )
+        st.plotly_chart(frontier_plot, use_container_width=True)
+        
+        # Portfolio weights visualization
+        st.subheader("📊 Portfolio Allocation")
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            max_sharpe_pie = create_weights_chart(
+                max_sharpe_portfolio['weights'],
+                tickers,
+                "Max Sharpe Ratio Portfolio"
+            )
+            st.plotly_chart(max_sharpe_pie, use_container_width=True)
+        
+        with col2:
+            min_vol_pie = create_weights_chart(
+                min_vol_portfolio['weights'],
+                tickers,
+                "Min Volatility Portfolio"
+            )
+            st.plotly_chart(min_vol_pie, use_container_width=True)
+        
+        # Correlation matrix
+        st.subheader("🔗 Correlation Matrix")
+        corr_matrix = returns_df.corr()
+        
+        fig = go.Figure(data=go.Heatmap(
+            z=corr_matrix.values,
+            x=corr_matrix.columns,
+            y=corr_matrix.columns,
+            colorscale='RdBu',
+            zmid=0,
+            text=corr_matrix.values,
+            texttemplate='%{text:.2f}',
+            textfont={"size": 10},
+            colorbar=dict(title="Correlation")
+        ))
+        
+        fig.update_layout(
+            title='Asset Correlation Matrix',
+            height=500,
+            template='plotly_white'
+        )
+        
+        st.plotly_chart(fig, use_container_width=True)
+        
+        # Summary statistics
+        with st.expander("📋 Individual Asset Statistics"):
+            stats_df = pd.DataFrame({
+                'Ticker': tickers,
+                'Annual Return': [optimizer.mean_returns[t] for t in tickers],
+                'Annual Volatility': [np.sqrt(optimizer.cov_matrix.loc[t, t]) for t in tickers],
+                'Sharpe Ratio': [(optimizer.mean_returns[t] - risk_free_rate) / 
+                                np.sqrt(optimizer.cov_matrix.loc[t, t]) for t in tickers]
+            })
+            
+            # Format as percentages
+            stats_df['Annual Return'] = stats_df['Annual Return'].apply(lambda x: f"{x:.2%}")
+            stats_df['Annual Volatility'] = stats_df['Annual Volatility'].apply(lambda x: f"{x:.2%}")
+            stats_df['Sharpe Ratio'] = stats_df['Sharpe Ratio'].apply(lambda x: f"{x:.2f}")
+            
+            st.dataframe(stats_df, use_container_width=True, hide_index=True)
+
+
+if __name__ == "__main__":
+    main()
