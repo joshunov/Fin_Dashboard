@@ -13,6 +13,7 @@ import numpy as np
 from stock_api import StockDataAPI, get_stock_data
 from analysis_metrics import StockAnalyzer, add_all_indicators
 from portfolio_optimizer import PortfolioOptimizer, create_efficient_frontier_plot, create_weights_chart
+from portfolio_forecast import PortfolioForecaster, create_forecast_plot, create_portfolio_value_plot
 
 
 # Page configuration
@@ -224,12 +225,15 @@ def main():
     st.title("📈 Stock Analysis Dashboard")
     
     # Create tabs
-    tab1, tab2 = st.tabs(["📊 Stock Analysis", "💼 Portfolio Optimization"])
+    tab1, tab2, tab3 = st.tabs(["📊 Stock Analysis", "🔮 Portfolio Forecast", "💼 Portfolio Optimization"])
     
     with tab1:
         stock_analysis_tab()
     
     with tab2:
+        portfolio_forecast_tab()
+    
+    with tab3:
         portfolio_optimization_tab()
 
 
@@ -442,6 +446,302 @@ def stock_analysis_tab():
                 st.write(f"- Avg Volume: {stats['avg_volume']:,}")
                 if 'current_macd' in stats:
                     st.write(f"- MACD: {stats['current_macd']:.2f}")
+
+
+def portfolio_forecast_tab():
+    """Portfolio forecast tab content"""
+    
+    st.markdown("---")
+    
+    # Sidebar for portfolio input
+    with st.sidebar:
+        st.header("⚙️ Portfolio Settings")
+        
+        # Number of stocks
+        num_stocks = st.number_input(
+            "Number of Stocks",
+            min_value=1,
+            max_value=10,
+            value=3,
+            step=1,
+            key="forecast_num_stocks"
+        )
+        
+        # Input tickers and amounts
+        st.markdown("### Enter Your Holdings")
+        holdings = {}
+        tickers = []
+        
+        for i in range(num_stocks):
+            col1, col2 = st.columns([1, 1])
+            
+            with col1:
+                ticker = st.text_input(
+                    f"Stock {i+1}",
+                    value=["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "NVDA", "JPM", "META", "NFLX", "DIS"][i] if i < 10 else "",
+                    key=f"forecast_ticker_{i}"
+                ).upper()
+            
+            with col2:
+                amount = st.number_input(
+                    f"Amount ($)",
+                    min_value=0.0,
+                    value=10000.0,
+                    step=100.0,
+                    key=f"forecast_amount_{i}"
+                )
+            
+            if ticker and amount > 0:
+                holdings[ticker] = amount
+                tickers.append(ticker)
+        
+        st.markdown("---")
+        
+        # Historical period for calculating growth rates
+        st.markdown("### Forecast Parameters")
+        
+        lookback_options = {
+            "1 Month": "1mo",
+            "3 Months": "3mo",
+            "6 Months": "6mo",
+            "1 Year": "1y",
+            "2 Years": "2y",
+            "5 Years": "5y"
+        }
+        
+        lookback_label = st.selectbox(
+            "Historical Period for Growth Rate",
+            options=list(lookback_options.keys()),
+            index=3,  # Default to 1 Year
+            key="forecast_lookback"
+        )
+        lookback_period = lookback_options[lookback_label]
+        
+        # Forecast period
+        forecast_years = st.slider(
+            "Forecast Period (Years)",
+            min_value=1,
+            max_value=10,
+            value=3,
+            step=1,
+            key="forecast_years"
+        )
+        
+        # Number of simulations
+        num_simulations = st.select_slider(
+            "Simulation Quality",
+            options=[100, 500, 1000, 2000, 5000],
+            value=1000,
+            key="forecast_sims",
+            help="Higher = more accurate but slower"
+        )
+        
+        # Generate forecast button
+        forecast_button = st.button("🔮 Generate Forecast", use_container_width=True)
+        
+        st.markdown("---")
+        st.markdown("### About")
+        st.markdown("""
+        This tool uses Monte Carlo simulation to project portfolio value based on:
+        - Historical returns and volatility
+        - Geometric Brownian Motion
+        - 90% confidence intervals (5th-95th percentile)
+        """)
+    
+    # Main content
+    if forecast_button:
+        if len(holdings) < 1:
+            st.error("❌ Please enter at least 1 stock with an amount.")
+            return
+        
+        with st.spinner(f"Fetching historical data for {len(holdings)} stocks..."):
+            api = StockDataAPI()
+            
+            # Fetch historical data (1 year for display, more for calculations)
+            all_data = {}
+            failed_tickers = []
+            
+            # Get longer history for better statistics
+            fetch_period = "5y" if lookback_period in ["2y", "5y"] else "2y"
+            
+            for ticker in tickers:
+                data = api.get_historical_data(ticker, fetch_period)
+                if data is not None and len(data) > 0:
+                    all_data[ticker] = data['Close']
+                else:
+                    failed_tickers.append(ticker)
+            
+            if failed_tickers:
+                st.warning(f"⚠️ Could not fetch data for: {', '.join(failed_tickers)}")
+                # Remove failed tickers from holdings
+                for ticker in failed_tickers:
+                    if ticker in holdings:
+                        del holdings[ticker]
+            
+            if len(all_data) < 1:
+                st.error("❌ Could not fetch data for any stocks.")
+                return
+            
+            # Create DataFrame with all closing prices
+            prices_df = pd.DataFrame(all_data)
+            prices_df = prices_df.dropna()
+            
+            st.session_state.forecast_prices = prices_df
+            st.session_state.forecast_holdings = holdings
+            st.session_state.forecast_lookback = lookback_period
+            st.session_state.forecast_years = forecast_years
+            st.session_state.forecast_sims = num_simulations
+    
+    # Display results if forecast has been generated
+    if 'forecast_prices' in st.session_state:
+        prices_df = st.session_state.forecast_prices
+        holdings = st.session_state.forecast_holdings
+        lookback_period = st.session_state.forecast_lookback
+        forecast_years = st.session_state.forecast_years
+        num_simulations = st.session_state.forecast_sims
+        
+        tickers = list(holdings.keys())
+        total_invested = sum(holdings.values())
+        
+        # Create forecaster
+        with st.spinner("Generating forecast..."):
+            forecaster = PortfolioForecaster(prices_df, holdings)
+            
+            # Generate forecasts
+            forecast_results = forecaster.forecast_portfolio(
+                forecast_years=forecast_years,
+                lookback_period=lookback_period,
+                num_simulations=num_simulations
+            )
+        
+        # Display portfolio summary
+        st.subheader("💰 Portfolio Summary")
+        
+        col1, col2, col3, col4 = st.columns(4)
+        
+        with col1:
+            st.metric("Total Invested", f"${total_invested:,.2f}")
+        
+        with col2:
+            # Calculate current value
+            current_value = 0
+            for ticker, shares in forecast_results['shares_owned'].items():
+                current_price = forecast_results['stats'][ticker]['current_price']
+                current_value += shares * current_price
+            st.metric("Current Value", f"${current_value:,.2f}")
+        
+        with col3:
+            gain_loss = current_value - total_invested
+            gain_loss_pct = (gain_loss / total_invested * 100) if total_invested > 0 else 0
+            st.metric("Gain/Loss", f"${gain_loss:,.2f}", f"{gain_loss_pct:.2f}%")
+        
+        with col4:
+            st.metric("Number of Holdings", len(holdings))
+        
+        st.markdown("---")
+        
+        # Portfolio forecast plot
+        st.subheader("📈 Total Portfolio Forecast")
+        
+        # Calculate historical portfolio value
+        historical_value = pd.Series(0, index=prices_df.tail(252).index)
+        for ticker, shares in forecast_results['shares_owned'].items():
+            if ticker in prices_df.columns:
+                historical_value += prices_df[ticker].tail(252) * shares
+        
+        portfolio_plot = create_portfolio_value_plot(
+            historical_value,
+            forecast_results['portfolio_forecast'],
+            total_invested
+        )
+        st.plotly_chart(portfolio_plot, use_container_width=True)
+        
+        # Forecast statistics
+        if not forecast_results['portfolio_forecast'].empty:
+            final_median = forecast_results['portfolio_forecast']['Median'].iloc[-1]
+            final_lower = forecast_results['portfolio_forecast']['Lower_5'].iloc[-1]
+            final_upper = forecast_results['portfolio_forecast']['Upper_95'].iloc[-1]
+            
+            st.subheader(f"📊 Projected Value in {forecast_years} Years")
+            
+            col1, col2, col3 = st.columns(3)
+            
+            with col1:
+                st.metric(
+                    "Expected Value (Median)",
+                    f"${final_median:,.2f}",
+                    f"{((final_median - total_invested) / total_invested * 100):.1f}%"
+                )
+            
+            with col2:
+                st.metric(
+                    "Pessimistic (5th %ile)",
+                    f"${final_lower:,.2f}",
+                    f"{((final_lower - total_invested) / total_invested * 100):.1f}%"
+                )
+            
+            with col3:
+                st.metric(
+                    "Optimistic (95th %ile)",
+                    f"${final_upper:,.2f}",
+                    f"{((final_upper - total_invested) / total_invested * 100):.1f}%"
+                )
+        
+        st.markdown("---")
+        
+        # Individual stock forecasts
+        st.subheader("📉 Individual Stock Forecasts")
+        
+        for ticker in tickers:
+            if ticker in forecast_results['individual_forecasts']:
+                with st.expander(f"📊 {ticker} - ${holdings[ticker]:,.2f} invested"):
+                    forecast_data = forecast_results['individual_forecasts'][ticker]
+                    historical_prices = prices_df[ticker].tail(252)
+                    
+                    # Create plot
+                    stock_plot = create_forecast_plot(
+                        historical_prices,
+                        forecast_data,
+                        ticker,
+                        holdings[ticker]
+                    )
+                    st.plotly_chart(stock_plot, use_container_width=True)
+                    
+                    # Statistics
+                    stats = forecast_results['stats'][ticker]
+                    shares = forecast_results['shares_owned'][ticker]
+                    
+                    col1, col2, col3, col4 = st.columns(4)
+                    
+                    with col1:
+                        st.metric("Shares Owned", f"{shares:.4f}")
+                    
+                    with col2:
+                        st.metric("Current Price", f"${stats['current_price']:.2f}")
+                    
+                    with col3:
+                        st.metric("Annual Return", f"{stats['mean_return']:.2%}")
+                    
+                    with col4:
+                        st.metric("Volatility", f"{stats['volatility']:.2%}")
+                    
+                    # Final forecast values
+                    if not forecast_data.empty:
+                        final_price_median = forecast_data['Median'].iloc[-1]
+                        final_value_median = final_price_median * shares
+                        
+                        st.write(f"**Projected in {forecast_years} years:**")
+                        st.write(f"- Expected Price: ${final_price_median:.2f}")
+                        st.write(f"- Expected Value: ${final_value_median:,.2f}")
+                        st.write(f"- Expected Return: {((final_value_median - holdings[ticker]) / holdings[ticker] * 100):.1f}%")
+        
+        # Disclaimer
+        st.markdown("---")
+        st.info("""
+        **⚠️ Disclaimer:** These forecasts are based on historical data and statistical models. 
+        They do not guarantee future performance. Actual results may vary significantly. 
+        This is not financial advice. Always consult with a financial advisor before making investment decisions.
+        """)
 
 
 def portfolio_optimization_tab():
