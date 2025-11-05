@@ -13,7 +13,7 @@ import numpy as np
 from stock_api import StockDataAPI, get_stock_data
 from analysis_metrics import StockAnalyzer, add_all_indicators
 from portfolio_optimizer import PortfolioOptimizer, create_efficient_frontier_plot, create_weights_chart
-from portfolio_forecast import PortfolioForecaster, create_forecast_plot, create_portfolio_value_plot
+from portfolio_forecast import PortfolioForecaster, create_forecast_plot, create_portfolio_value_plot, create_comparison_plot
 
 
 # Page configuration
@@ -225,7 +225,7 @@ def main():
     st.title("📈 Stock Analysis Dashboard")
     
     # Create tabs
-    tab1, tab2, tab3 = st.tabs(["📊 Stock Analysis", "🔮 Portfolio Forecast", "💼 Portfolio Optimization"])
+    tab1, tab2, tab3 = st.tabs(["📊 Stock Analysis", "🔮 Portfolio Forecast", "💼 Portfolio Optimisation"])
     
     with tab1:
         stock_analysis_tab()
@@ -234,7 +234,7 @@ def main():
         portfolio_forecast_tab()
     
     with tab3:
-        portfolio_optimization_tab()
+        portfolio_optimisation_tab()
 
 
 def stock_analysis_tab():
@@ -549,6 +549,43 @@ def portfolio_forecast_tab():
         # Generate forecast button
         forecast_button = st.button("🔮 Generate Forecast", use_container_width=True, type="primary")
     
+    # Comparison options
+    st.markdown("### 📊 Compare Strategies")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        compare_equal = st.checkbox("Equal Weight Portfolio", value=True, help="Compare with equal-weighted portfolio")
+    
+    with col2:
+        compare_optimised = st.checkbox("Optimised Portfolio", value=True, help="Compare with mean-variance optimised portfolio")
+    
+    with col3:
+        use_custom = st.checkbox("Custom Weights", value=False, help="Define custom portfolio weights")
+    
+    # Custom weights input
+    custom_weights = None
+    if use_custom:
+        st.markdown("**Enter Custom Weights (must sum to 100%)**")
+        weight_cols = st.columns(min(len(holdings), 5))
+        custom_weights = []
+        
+        for i, ticker in enumerate(tickers):
+            with weight_cols[i % 5]:
+                weight = st.number_input(
+                    f"{ticker} %",
+                    min_value=0.0,
+                    max_value=100.0,
+                    value=100.0 / len(tickers),
+                    step=1.0,
+                    key=f"custom_weight_{i}"
+                )
+                custom_weights.append(weight / 100.0)
+        
+        weight_sum = sum(custom_weights)
+        if abs(weight_sum - 1.0) > 0.01:
+            st.warning(f"⚠️ Weights sum to {weight_sum*100:.1f}% (should be 100%)")
+    
     st.markdown("---")
     
     # Main content
@@ -591,17 +628,17 @@ def portfolio_forecast_tab():
             
             st.session_state.forecast_prices = prices_df
             st.session_state.forecast_holdings = holdings
-            st.session_state.forecast_lookback = lookback_period
-            st.session_state.forecast_years = forecast_years
-            st.session_state.forecast_sims = num_simulations
+            st.session_state.forecast_lookback_period = lookback_period
+            st.session_state.forecast_years_param = forecast_years
+            st.session_state.forecast_sims_param = num_simulations
     
     # Display results if forecast has been generated
     if 'forecast_prices' in st.session_state:
         prices_df = st.session_state.forecast_prices
         holdings = st.session_state.forecast_holdings
-        lookback_period = st.session_state.forecast_lookback
-        forecast_years = st.session_state.forecast_years
-        num_simulations = st.session_state.forecast_sims
+        lookback_period = st.session_state.forecast_lookback_period
+        forecast_years = st.session_state.forecast_years_param
+        num_simulations = st.session_state.forecast_sims_param
         
         tickers = list(holdings.keys())
         total_invested = sum(holdings.values())
@@ -610,12 +647,68 @@ def portfolio_forecast_tab():
         with st.spinner("Generating forecast..."):
             forecaster = PortfolioForecaster(prices_df, holdings)
             
-            # Generate forecasts
+            # Generate forecasts for current portfolio
             forecast_results = forecaster.forecast_portfolio(
                 forecast_years=forecast_years,
                 lookback_period=lookback_period,
                 num_simulations=num_simulations
             )
+            
+            # Generate comparison forecasts
+            comparison_forecasts = {
+                'current': forecast_results['portfolio_forecast']
+            }
+            comparison_labels = {
+                'current': 'Current Holdings'
+            }
+            
+            # Equal weight portfolio
+            if compare_equal:
+                equal_weights = np.array([1.0 / len(tickers)] * len(tickers))
+                equal_forecast = forecaster.forecast_portfolio(
+                    forecast_years=forecast_years,
+                    lookback_period=lookback_period,
+                    num_simulations=num_simulations,
+                    weights=equal_weights
+                )
+                comparison_forecasts['equal'] = equal_forecast['portfolio_forecast']
+                comparison_labels['equal'] = 'Equal Weight'
+            
+            # Optimised portfolio
+            if compare_optimised:
+                try:
+                    # Calculate returns for optimisation
+                    returns_df = prices_df.pct_change().dropna()
+                    optimiser = PortfolioOptimizer(returns_df)
+                    
+                    # Get max Sharpe weights
+                    max_sharpe = optimiser.optimize_max_sharpe()
+                    optimised_weights = max_sharpe['weights']
+                    
+                    optimised_forecast = forecaster.forecast_portfolio(
+                        forecast_years=forecast_years,
+                        lookback_period=lookback_period,
+                        num_simulations=num_simulations,
+                        weights=optimised_weights
+                    )
+                    comparison_forecasts['max_sharpe'] = optimised_forecast['portfolio_forecast']
+                    comparison_labels['max_sharpe'] = f'Optimised (Sharpe: {max_sharpe["sharpe_ratio"]:.2f})'
+                    
+                    # Store optimiser results
+                    st.session_state.optimiser_result = max_sharpe
+                except Exception as e:
+                    st.warning(f"Could not optimise portfolio: {e}")
+            
+            # Custom weights portfolio
+            if use_custom and custom_weights is not None and abs(sum(custom_weights) - 1.0) <= 0.01:
+                custom_forecast = forecaster.forecast_portfolio(
+                    forecast_years=forecast_years,
+                    lookback_period=lookback_period,
+                    num_simulations=num_simulations,
+                    weights=np.array(custom_weights)
+                )
+                comparison_forecasts['custom'] = custom_forecast['portfolio_forecast']
+                comparison_labels['custom'] = 'Custom Weights'
         
         # Display portfolio summary
         st.subheader("💰 Portfolio Summary")
@@ -643,8 +736,64 @@ def portfolio_forecast_tab():
         
         st.markdown("---")
         
-        # Portfolio forecast plot
-        st.subheader("📈 Total Portfolio Forecast")
+        # Portfolio forecast plot - comparison
+        if len(comparison_forecasts) > 1:
+            st.subheader("📈 Portfolio Strategy Comparison")
+            comparison_plot = create_comparison_plot(
+                comparison_forecasts,
+                total_invested,
+                comparison_labels
+            )
+            st.plotly_chart(comparison_plot, use_container_width=True)
+            
+            # Comparison table
+            st.markdown("### 📊 Strategy Performance Comparison")
+            
+            comparison_data = []
+            for strategy, forecast_df in comparison_forecasts.items():
+                if not forecast_df.empty:
+                    final_median = forecast_df['Median'].iloc[-1]
+                    final_lower = forecast_df['Lower_5'].iloc[-1]
+                    final_upper = forecast_df['Upper_95'].iloc[-1]
+                    
+                    # Calculate annualised return (CAGR)
+                    years = forecast_years
+                    cagr = (pow(final_median / total_invested, 1.0 / years) - 1) * 100
+                    pessimistic_cagr = (pow(final_lower / total_invested, 1.0 / years) - 1) * 100
+                    optimistic_cagr = (pow(final_upper / total_invested, 1.0 / years) - 1) * 100
+                    
+                    comparison_data.append({
+                        'Strategy': comparison_labels.get(strategy, strategy),
+                        'Final Value': f"${final_median:,.2f}",
+                        'Annual Return (CAGR)': f"{cagr:.2f}%",
+                        'Pessimistic CAGR': f"{pessimistic_cagr:.2f}%",
+                        'Optimistic CAGR': f"{optimistic_cagr:.2f}%",
+                        'Total Return': f"{((final_median - total_invested) / total_invested * 100):.1f}%"
+                    })
+            
+            if comparison_data:
+                comparison_df_display = pd.DataFrame(comparison_data)
+                st.dataframe(comparison_df_display, use_container_width=True, hide_index=True)
+            
+            # Show optimised weights if available
+            if 'optimiser_result' in st.session_state and compare_optimised:
+                st.markdown("### 🎯 Optimised Portfolio Weights")
+                opt_result = st.session_state.optimiser_result
+                
+                weights_data = []
+                for ticker, weight in zip(tickers, opt_result['weights']):
+                    if weight > 0.01:  # Only show weights > 1%
+                        weights_data.append({
+                            'Ticker': ticker,
+                            'Weight': f"{weight*100:.1f}%",
+                            'Allocation': f"${total_invested * weight:,.2f}"
+                        })
+                
+                if weights_data:
+                    weights_df = pd.DataFrame(weights_data)
+                    st.dataframe(weights_df, use_container_width=True, hide_index=True)
+        else:
+            st.subheader("📈 Total Portfolio Forecast")
         
         # Calculate historical portfolio value
         historical_value = pd.Series(0, index=prices_df.tail(252).index)
@@ -747,8 +896,8 @@ def portfolio_forecast_tab():
         """)
 
 
-def portfolio_optimization_tab():
-    """Portfolio optimization tab content"""
+def portfolio_optimisation_tab():
+    """Portfolio optimisation tab content"""
     
     st.markdown("---")
     
@@ -806,8 +955,8 @@ def portfolio_optimization_tab():
     
     st.markdown("---")
     
-    # Optimization parameters
-    st.subheader("🎯 Optimization Parameters")
+    # Optimisation parameters
+    st.subheader("🎯 Optimisation Parameters")
     
     col1, col2, col3 = st.columns(3)
     
@@ -834,13 +983,13 @@ def portfolio_optimization_tab():
     with col3:
         st.write("")  # Spacing
         st.write("")  # Spacing
-        # Optimize button
-        optimize_button = st.button("🎯 Optimize Portfolio", use_container_width=True, type="primary")
+        # Optimise button
+        optimise_button = st.button("🎯 Optimise Portfolio", use_container_width=True, type="primary")
     
     st.markdown("---")
     
     # Main content
-    if optimize_button:
+    if optimise_button:
         if len(tickers) < 2:
             st.error("❌ Please enter at least 2 stock tickers.")
             return
@@ -863,7 +1012,7 @@ def portfolio_optimization_tab():
                 st.warning(f"⚠️ Could not fetch data for: {', '.join(failed_tickers)}")
             
             if len(all_data) < 2:
-                st.error("❌ Need at least 2 valid tickers to optimize.")
+                st.error("❌ Need at least 2 valid tickers to optimise.")
                 return
             
             # Create DataFrame with all closing prices
@@ -879,19 +1028,19 @@ def portfolio_optimization_tab():
             st.session_state.risk_free_rate = risk_free_rate
             st.session_state.num_random = num_random
     
-    # Display results if optimization has been run
+    # Display results if optimisation has been run
     if 'portfolio_returns' in st.session_state:
         returns_df = st.session_state.portfolio_returns
         tickers = st.session_state.portfolio_tickers
         risk_free_rate = st.session_state.risk_free_rate
         num_random = st.session_state.num_random
         
-        # Create optimizer
-        optimizer = PortfolioOptimizer(returns_df)
+        # Create optimiser
+        optimiser = PortfolioOptimizer(returns_df)
         
         # Calculate optimal portfolios
-        max_sharpe_portfolio = optimizer.optimize_max_sharpe(risk_free_rate)
-        min_vol_portfolio = optimizer.optimize_min_volatility()
+        max_sharpe_portfolio = optimiser.optimize_max_sharpe(risk_free_rate)
+        min_vol_portfolio = optimiser.optimize_min_volatility()
         
         # Display summary metrics
         st.subheader("🎯 Optimal Portfolios")
@@ -923,9 +1072,9 @@ def portfolio_optimization_tab():
         
         st.markdown("---")
         
-        # Generate random portfolios for visualization
+        # Generate random portfolios for visualisation
         with st.spinner("Generating efficient frontier..."):
-            random_portfolios = optimizer.generate_random_portfolios(
+            random_portfolios = optimiser.generate_random_portfolios(
                 num_portfolios=num_random,
                 risk_free_rate=risk_free_rate
             )
@@ -933,13 +1082,13 @@ def portfolio_optimization_tab():
         # Plot efficient frontier
         st.subheader("📈 Efficient Frontier")
         frontier_plot = create_efficient_frontier_plot(
-            optimizer,
+            optimiser,
             tickers,
             random_portfolios
         )
         st.plotly_chart(frontier_plot, use_container_width=True)
         
-        # Portfolio weights visualization
+        # Portfolio weights visualisation
         st.subheader("📊 Portfolio Allocation")
         
         col1, col2 = st.columns(2)
@@ -988,10 +1137,10 @@ def portfolio_optimization_tab():
         with st.expander("📋 Individual Asset Statistics"):
             stats_df = pd.DataFrame({
                 'Ticker': tickers,
-                'Annual Return': [optimizer.mean_returns[t] for t in tickers],
-                'Annual Volatility': [np.sqrt(optimizer.cov_matrix.loc[t, t]) for t in tickers],
-                'Sharpe Ratio': [(optimizer.mean_returns[t] - risk_free_rate) / 
-                                np.sqrt(optimizer.cov_matrix.loc[t, t]) for t in tickers]
+                'Annual Return': [optimiser.mean_returns[t] for t in tickers],
+                'Annual Volatility': [np.sqrt(optimiser.cov_matrix.loc[t, t]) for t in tickers],
+                'Sharpe Ratio': [(optimiser.mean_returns[t] - risk_free_rate) / 
+                                np.sqrt(optimiser.cov_matrix.loc[t, t]) for t in tickers]
             })
             
             # Format as percentages

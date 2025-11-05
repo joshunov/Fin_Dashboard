@@ -123,7 +123,8 @@ class PortfolioForecaster:
     
     def forecast_portfolio(self, forecast_years: int = 3, 
                           lookback_period: str = "1y",
-                          num_simulations: int = 1000) -> Dict:
+                          num_simulations: int = 1000,
+                          weights: np.ndarray = None) -> Dict:
         """
         Forecast entire portfolio value
         
@@ -131,6 +132,7 @@ class PortfolioForecaster:
             forecast_years: Number of years to forecast
             lookback_period: Period for calculating historical returns ("1mo", "3mo", "1y", "5y")
             num_simulations: Number of Monte Carlo simulations
+            weights: Optional custom weights for portfolio (must sum to 1)
             
         Returns:
             Dictionary with forecast data and portfolio statistics
@@ -157,11 +159,20 @@ class PortfolioForecaster:
                     ticker, stats[ticker], forecast_years, num_simulations
                 )
         
-        # Calculate current shares owned
+        # Calculate current shares owned or use weights
         shares_owned = {}
-        for ticker in self.tickers:
-            if ticker in stats:
-                shares_owned[ticker] = self.holdings[ticker] / stats[ticker]['current_price']
+        if weights is not None:
+            # Use custom weights - allocate total investment according to weights
+            total_invested = sum(self.holdings.values())
+            for i, ticker in enumerate(self.tickers):
+                if ticker in stats and i < len(weights):
+                    allocation = total_invested * weights[i]
+                    shares_owned[ticker] = allocation / stats[ticker]['current_price']
+        else:
+            # Use actual holdings
+            for ticker in self.tickers:
+                if ticker in stats:
+                    shares_owned[ticker] = self.holdings[ticker] / stats[ticker]['current_price']
         
         # Calculate portfolio value over time
         if forecasts:
@@ -175,10 +186,11 @@ class PortfolioForecaster:
             
             # Sum across all stocks
             for ticker, forecast in forecasts.items():
-                shares = shares_owned[ticker]
-                portfolio_median += forecast['Median'].values * shares
-                portfolio_lower += forecast['Lower_5'].values * shares
-                portfolio_upper += forecast['Upper_95'].values * shares
+                if ticker in shares_owned:
+                    shares = shares_owned[ticker]
+                    portfolio_median += forecast['Median'].values * shares
+                    portfolio_lower += forecast['Lower_5'].values * shares
+                    portfolio_upper += forecast['Upper_95'].values * shares
             
             portfolio_forecast = pd.DataFrame({
                 'Median': portfolio_median,
@@ -257,7 +269,7 @@ def create_forecast_plot(historical_prices: pd.DataFrame,
     # Add vertical line at forecast start
     last_historical_date = historical_prices.index[-1]
     fig.add_vline(
-        x=last_historical_date,
+        x=last_historical_date.timestamp() * 1000,  # Convert to milliseconds
         line_dash="dash",
         line_color="gray",
         annotation_text="Forecast Start",
@@ -345,7 +357,7 @@ def create_portfolio_value_plot(historical_portfolio: pd.Series,
     # Add vertical line at forecast start
     last_historical_date = historical_portfolio.index[-1]
     fig.add_vline(
-        x=last_historical_date,
+        x=last_historical_date.timestamp() * 1000,  # Convert to milliseconds
         line_dash="dash",
         line_color="gray",
         annotation_text="Forecast Start",
@@ -359,6 +371,88 @@ def create_portfolio_value_plot(historical_portfolio: pd.Series,
         hovermode='x unified',
         template='plotly_white',
         height=600
+    )
+    
+    return fig
+
+
+def create_comparison_plot(forecasts_dict: Dict[str, pd.DataFrame],
+                          total_invested: float,
+                          labels: Dict[str, str] = None) -> go.Figure:
+    """
+    Create comparison plot for multiple portfolio strategies
+    
+    Args:
+        forecasts_dict: Dictionary mapping strategy name to forecast DataFrame
+        total_invested: Total amount invested
+        labels: Optional custom labels for strategies
+        
+    Returns:
+        Plotly figure
+    """
+    fig = go.Figure()
+    
+    # Color scheme for different strategies
+    colors = {
+        'current': '#1f77b4',
+        'equal': '#2ca02c',
+        'max_sharpe': '#d62728',
+        'min_vol': '#9467bd',
+        'custom': '#ff7f0e'
+    }
+    
+    if labels is None:
+        labels = {}
+    
+    # Plot only the median line for each strategy (no confidence intervals)
+    for strategy_name, forecast_df in forecasts_dict.items():
+        if forecast_df.empty:
+            continue
+            
+        color = colors.get(strategy_name, 'gray')
+        label = labels.get(strategy_name, strategy_name.replace('_', ' ').title())
+        
+        # Median line only
+        fig.add_trace(go.Scatter(
+            x=forecast_df.index,
+            y=forecast_df['Median'],
+            name=label,
+            line=dict(color=color, width=3),
+            mode='lines',
+            hovertemplate='%{x}<br>Value: $%{y:,.2f}<extra></extra>'
+        ))
+    
+    # Add horizontal line for initial investment
+    fig.add_hline(
+        y=total_invested,
+        line_dash="dot",
+        line_color="rgba(128, 128, 128, 0.5)",
+        line_width=2,
+        annotation_text=f"Initial Investment: ${total_invested:,.2f}",
+        annotation_position="bottom right"
+    )
+    
+    fig.update_layout(
+        title={
+            'text': 'Portfolio Forecast Comparison - Expected Values',
+            'x': 0.5,
+            'xanchor': 'center',
+            'font': {'size': 20}
+        },
+        xaxis_title='Date',
+        yaxis_title='Portfolio Value ($)',
+        hovermode='x unified',
+        template='plotly_white',
+        height=600,
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=12)
+        ),
+        font=dict(size=11)
     )
     
     return fig
